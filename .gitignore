@@ -1,0 +1,55 @@
+# macOS
+.DS_Store
+._*
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environment
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Music files (large binary files - users should add their own)
+music/
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.ogg
+*.aac
+
+# Temporary files
+*.tmp
+*.temp
+*~
+
+# Lock files (generated at runtime)
+music_player.lock

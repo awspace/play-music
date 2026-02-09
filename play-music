@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+Play Music - Single entry point for music playback
+Portable version with configurable paths
+"""
+
+import os
+import sys
+import json
+import socket
+import subprocess
+import time
+from pathlib import Path
+
+# Configuration - All paths are configurable via environment variables
+CONTROL_PORT = 12346
+LOCK_FILE = Path(os.environ.get("MUSIC_LOCK_FILE", "/tmp/music_player.lock"))
+
+# MUSIC_DIR can be set via environment variable, defaults to ./music in current directory
+DEFAULT_MUSIC_DIR = Path.cwd() / "music"
+MUSIC_DIR = Path(os.environ.get("MUSIC_DIR", str(DEFAULT_MUSIC_DIR)))
+
+DEFAULT_SONG = os.environ.get("DEFAULT_SONG", "jaychou-sunnyday.mp3")
+SERVER_SCRIPT = Path(__file__).parent / "music-server.py"
+
+def check_server_running():
+    """Check if music server is already running"""
+    try:
+        if LOCK_FILE.exists():
+            with open(LOCK_FILE, 'r') as f:
+                port = int(f.read().strip())
+            
+            # Try to connect to the server
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(1)
+            result = sock.connect_ex(('127.0.0.1', port))
+            sock.close()
+            return result == 0
+    except:
+        pass
+    return False
+
+def send_command(command, song_name=None):
+    """Send a command to the music server"""
+    try:
+        if not check_server_running():
+            print("Music server is not running. Use 'server-start' to start it.")
+            return False
+        
+        # Read port from lock file
+        with open(LOCK_FILE, 'r') as f:
+            port = int(f.read().strip())
+        
+        # Connect to server
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.connect(('127.0.0.1', port))
+        
+        # Send command
+        message = {"command": command}
+        if song_name:
+            message["song"] = song_name
+        sock.send(json.dumps(message).encode())
+        
+        # Get response (server might shut down immediately after sending response)
+        try:
+            response = sock.recv(1024).decode()
+            sock.close()
+            
+            result = json.loads(response)
+            if result.get("status") == "ok":
+                if "message" in result:
+                    print(result["message"])
+                return True
+            else:
+                if "error" in result:
+                    print(f"Error: {result['error']}")
+                return False
+        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+            # Server shut down immediately after sending response (expected for stop command)
+            if command == "stop":
+                print("Music stopped (server auto-shut down)")
+                return True
+            else:
+                print("Error: Server connection was reset")
+                return False
+            
+    except ConnectionRefusedError:
+        # Server is not running or shut down already
+        if command == "stop":
+            print("Music stopped (server auto-shut down)")
+            return True
+        else:
+            print("Error: Could not connect to music server")
+            return False
+    except Exception as e:
+        print(f"Error sending command: {e}")
+        return False
+
+def start_server():
+    """Start the music server"""
+    if check_server_running():
+        print("Music server is already running")
+        return True
+    
+    print("Starting music server...")
+    
+    try:
+        # Start server process
+        process = subprocess.Popen(
+            [sys.executable, str(SERVER_SCRIPT)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True
+        )
+        
+        # Wait for server to start
+        for _ in range(20):  # Try for 10 seconds
+            time.sleep(0.5)
+            if check_server_running():
+                print("Music server started successfully")
+                return True
+        
+        print("Failed to start music server (timeout)")
+        return False
+            
+    except Exception as e:
+        print(f"Error starting server: {e}")
+        return False
+
+def stop_server():
+    """Stop the music server"""
+    if check_server_running():
+        return send_command("shutdown")
+    else:
+        print("Music server is not running")
+        return True
+
+def list_songs():
+    """List available songs"""
+    if MUSIC_DIR.exists():
+        print(f"Music directory: {MUSIC_DIR}")
+        print("\nAvailable songs:")
+        songs = []
+        for ext in ['*.mp3', '*.wav', '*.flac', '*.m4a', '*.ogg', '*.aac']:
+            for file in sorted(MUSIC_DIR.glob(ext)):
+                if not file.name.startswith("._"):  # Skip macOS resource fork files
+                    size_mb = file.stat().st_size / (1024 * 1024)
+                    songs.append((file.name, size_mb))
+        
+        if songs:
+            for name, size in songs:
+                print(f"  - {name} ({size:.1f} MB)")
+        else:
+            print("  No music files found")
+    else:
+        print(f"Music directory not found: {MUSIC_DIR}")
+        print("Create a 'music' folder in the current directory or set MUSIC_DIR environment variable")
+
+def show_help():
+    """Show help message"""
+    print("\n🎵 Play Music - Single Entry Point")
+    print("=" * 40)
+    print("Usage: play-music <command>")
+    print("\nCommands:")
+    print("  play           - Play default song")
+    print("  pause          - Pause currently playing music")
+    print("  resume         - Resume paused music")
+    print("  stop           - Stop currently playing music")
+    print("  status         - Show playback status")
+    print("  list           - List available songs")
+    print("  server-start   - Start music server")
+    print("  server-stop    - Stop music server")
+    print("  <filename>     - Play specific song")
+    print("  help           - Show this help")
+    print("\nConfiguration:")
+    print("  MUSIC_DIR      - Set music directory (default: ./music)")
+    print("  DEFAULT_SONG   - Set default song name")
+    print("  MUSIC_LOCK_FILE - Set lock file path (default: /tmp/music_player.lock)")
+    print("\nExamples:")
+    print("  play-music play              # Play default song")
+    print("  play-music pause             # Pause playback")
+    print("  play-music song.mp3          # Play specific song")
+    print("  play-music list              # Show available songs")
+    print("  MUSIC_DIR=~/music play-music play  # Use custom music directory")
+    print("\nNote: Server starts automatically when needed and stops automatically when music playback stops.")
+
+def main():
+    """Main function"""
+    if len(sys.argv) < 2:
+        show_help()
+        return
+    
+    command = sys.argv[1].lower()
+    
+    # Handle commands
+    if command == "help":
+        show_help()
+        
+    elif command == "server-start":
+        start_server()
+        
+    elif command == "server-stop":
+        stop_server()
+        
+    elif command == "list":
+        list_songs()
+            
+    elif command in ["play", "pause", "resume", "stop", "status"]:
+        # Ensure server is running (except for stop command which might shut it down)
+        if command != "stop" and not check_server_running():
+            if not start_server():
+                return
+        
+        # Send command to server
+        if command == "play":
+            send_command("play", DEFAULT_SONG)
+        elif command == "stop":
+            # Send stop command (server will auto-shutdown)
+            send_command("stop")
+        else:
+            send_command(command)
+            
+    elif command.endswith(".mp3") or command.endswith(".wav") or command.endswith(".flac") or command.endswith(".m4a") or command.endswith(".ogg") or command.endswith(".aac"):
+        # Play specific song
+        if not check_server_running():
+            if not start_server():
+                return
+        
+        send_command("play", command)
+        
+    else:
+        print(f"Unknown command: {command}")
+        show_help()
+
+if __name__ == "__main__":
+    main()
